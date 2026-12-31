@@ -114,6 +114,16 @@ pub const MONAD_MAINNET_STAKING_CONFIG: MonadStakingConfig = MonadStakingConfig 
     },
 };
 
+pub const MONAD_14310_STAKING_CONFIG: MonadStakingConfig = MonadStakingConfig {
+    staking_activation: Epoch(2),
+
+    block_reward_v_one: BlockRewardConfig::unused(),
+    block_reward_v_two: BlockRewardConfig {
+        block_reward_activation: BlockRewardActivation::Round(Round::MIN),
+        block_reward_mon: 18,
+    },
+};
+
 #[cfg(test)]
 mod test {
     use super::*;
