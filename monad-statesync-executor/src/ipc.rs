@@ -142,15 +142,13 @@ impl<PT: PubKey> StateSyncIpc<PT> {
                     let drain_fut = async {
                         // this future exists to make sure that the request channel is drained
                         // while waiting for execution to connect
-                        loop {
-                            let _request: (NodeId<PT>, StateSyncNetworkMessage) =
-                                request_tx_reader.recv().await.expect("request_tx dropped");
-                        }
+                        while request_tx_reader.recv().await.is_some() {}
                     };
                     match futures::future::select(pin!(conn_fut), pin!(drain_fut)).await {
                         futures::future::Either::Left((stream, _)) => stream,
                         futures::future::Either::Right(_) => {
-                            unreachable!("drain_fut yields forever")
+                            tracing::error!("request_tx dropped, stopping statesync ipc");
+                            return;
                         }
                     }
                 };
@@ -174,6 +172,10 @@ impl<PT: PubKey> StateSyncIpc<PT> {
                         .store(stream_state.metric_total_service_time_us, Ordering::Relaxed);
                 }
 
+                if request_tx_reader.is_closed() {
+                    tracing::error!("request_tx dropped, stopping statesync ipc");
+                    return;
+                }
                 tracing::warn!("UDS socket error, retrying");
                 pending_request_len.store(0, Ordering::Relaxed);
                 is_servicing_request.store(false, Ordering::Relaxed);
@@ -329,15 +331,12 @@ impl<'a, PT: PubKey> StreamState<'a, PT> {
     async fn poll(&mut self) -> Result<(), tokio::io::Error> {
         enum Event<PT: PubKey> {
             Execution(Result<u8, tokio::io::Error>),
-            Message((NodeId<PT>, StateSyncNetworkMessage)),
+            Message(Option<(NodeId<PT>, StateSyncNetworkMessage)>),
             TcpCompletion(Result<(), Canceled>),
             Timeout,
             ClientTimeout,
         }
-        let fut = async {
-            let maybe_request = self.request_tx_reader.recv().await;
-            Event::Message(maybe_request.expect("request_tx_writer dropped"))
-        };
+        let fut = async { Event::Message(self.request_tx_reader.recv().await) };
         let mut futures = vec![fut.boxed()];
 
         if let Some(wip_response) = self.wip_response.as_mut() {
@@ -392,7 +391,11 @@ impl<'a, PT: PubKey> StreamState<'a, PT> {
                 let execution_message = self.read_execution_message(msg_type).await?;
                 self.handle_execution_message(execution_message).await
             }
-            Event::Message((from, request)) => self.handle_message(from, request).await,
+            Event::Message(Some((from, request))) => self.handle_message(from, request).await,
+            Event::Message(None) => Err(tokio::io::Error::new(
+                tokio::io::ErrorKind::BrokenPipe,
+                "request_tx_writer dropped",
+            )),
             Event::Timeout => self.handle_timeout(),
             Event::TcpCompletion(res) => self.handle_tcp_completion(res),
             Event::ClientTimeout => self.handle_client_timeout(),
@@ -879,5 +882,28 @@ mod tests {
         let wip_response = state.wip_response.as_ref().unwrap();
         assert!(wip_response.completion_time > last_ack);
         assert_eq!(wip_response.unacknowledged_responses, 0);
+    }
+
+    #[test]
+    fn closed_request_channel_ends_poll_without_panic() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let (stream, _execution) = UnixStream::pair().unwrap();
+        let (request_tx, mut request_rx) = tokio::sync::mpsc::channel(1);
+        let (mut response_tx, _response_rx) = tokio::sync::mpsc::channel(1);
+        // the node drops its request sender on shutdown
+        drop(request_tx);
+        let mut state: StreamState<'_, NopPubKey> = StreamState::new(
+            Duration::from_secs(1),
+            stream,
+            &mut request_rx,
+            &mut response_tx,
+        );
+
+        let err = runtime.block_on(state.poll()).unwrap_err();
+        assert_eq!(err.kind(), tokio::io::ErrorKind::BrokenPipe);
     }
 }

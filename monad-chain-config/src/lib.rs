@@ -20,7 +20,7 @@ use revision::{
 };
 use serde::Deserialize;
 use staking_config::{
-    MonadStakingConfig, MONAD_DEVNET_STAKING_CONFIG, MONAD_MAINNET_STAKING_CONFIG,
+    MonadStakingConfig, MONAD_14310_STAKING_CONFIG, MONAD_DEVNET_STAKING_CONFIG, MONAD_MAINNET_STAKING_CONFIG,
     MONAD_TESTNET_STAKING_CONFIG,
 };
 use thiserror::Error;
@@ -35,6 +35,7 @@ pub const ETHEREUM_MAINNET_CHAIN_ID: u64 = 1;
 pub const MONAD_MAINNET_CHAIN_ID: u64 = 143;
 pub const MONAD_TESTNET_CHAIN_ID: u64 = 10143;
 pub const MONAD_DEVNET_CHAIN_ID: u64 = 20143;
+pub const MONAD_14310_CHAIN_ID: u64 = 14310;
 // Chain id used by hive: https://github.com/ethereum/execution-apis/blob/main/tests/genesis.json
 pub const HIVE_CHAIN_ID: u64 = 3503995874084926;
 
@@ -95,6 +96,11 @@ impl MonadChainConfig {
                 warn!("Ignoring chain config from file in testnet");
             }
             Ok(MONAD_TESTNET_CHAIN_CONFIG)
+        } else if chain_id == MONAD_14310_CHAIN_ID {
+            if devnet_override.is_some() {
+                warn!("Ignoring chain config from file in 14310");
+            }
+            Ok(MONAD_14310_CHAIN_CONFIG)
         } else if chain_id == MONAD_DEVNET_CHAIN_ID {
             let Some(override_config) = devnet_override else {
                 info!("Using default devnet chain config");
@@ -231,6 +237,17 @@ const MONAD_MAINNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
     execution_v_four_activation: 1762266600, // 2025-11-04T14:30:00.000Z
 };
 
+// Private network: Mainnet parameters, every Mainnet revision from genesis
+const MONAD_14310_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
+    chain_id: MONAD_14310_CHAIN_ID,
+    v_0_10_0_activation: Round::MIN,
+    v_0_11_0_activation: Round::MIN,
+    v_0_12_0_activation: Round::MIN,
+    staking_config: MONAD_14310_STAKING_CONFIG,
+    execution_v_four_activation: 0,
+    ..MONAD_MAINNET_CHAIN_CONFIG
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MockChainConfig {
     chain_params: &'static ChainParams,
@@ -335,6 +352,15 @@ mod tests {
             MonadChainConfig::new(HIVE_CHAIN_ID, None).unwrap().chain_id,
             HIVE_CHAIN_ID
         );
+    }
+
+    #[test]
+    fn chain_14310_has_mainnet_parameters() {
+        let c = MonadChainConfig::new(14310, None).unwrap();
+        let m = MonadChainConfig::new(MONAD_MAINNET_CHAIN_ID, None).unwrap();
+        assert_eq!(c.epoch_length, m.epoch_length);
+        assert_eq!(c.epoch_start_delay, m.epoch_start_delay);
+        assert_eq!(c.v_0_12_0_activation, monad_types::Round::MIN);
     }
 
     #[test]
