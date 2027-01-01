@@ -883,4 +883,27 @@ mod tests {
         assert!(wip_response.completion_time > last_ack);
         assert_eq!(wip_response.unacknowledged_responses, 0);
     }
+
+    #[test]
+    fn closed_request_channel_ends_poll_without_panic() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let (stream, _execution) = UnixStream::pair().unwrap();
+        let (request_tx, mut request_rx) = tokio::sync::mpsc::channel(1);
+        let (mut response_tx, _response_rx) = tokio::sync::mpsc::channel(1);
+        // the node drops its request sender on shutdown
+        drop(request_tx);
+        let mut state: StreamState<'_, NopPubKey> = StreamState::new(
+            Duration::from_secs(1),
+            stream,
+            &mut request_rx,
+            &mut response_tx,
+        );
+
+        let err = runtime.block_on(state.poll()).unwrap_err();
+        assert_eq!(err.kind(), tokio::io::ErrorKind::BrokenPipe);
+    }
 }
