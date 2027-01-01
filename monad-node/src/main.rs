@@ -158,6 +158,7 @@ fn main() {
 
     if let Err(e) = runtime.block_on(run(node_state)) {
         tracing::error!("monad consensus node crashed: {:?}", e);
+        std::process::exit(1);
     }
 }
 

@@ -79,8 +79,12 @@ impl ValSetUpdater<SecpSignature, BlsSignatureCollection<PubKey>> {
 
         let next_valset_sender = valset_sender.clone();
         std::thread::spawn(move || loop {
-            let (seq_num_to_read, requested_epoch): (SeqNum, Epoch) =
-                valset_request_recv.recv().expect("channel never closed");
+            let Ok((seq_num_to_read, requested_epoch)): Result<(SeqNum, Epoch), _> =
+                valset_request_recv.recv()
+            else {
+                error!("valset request channel closed, stopping valset read thread");
+                return;
+            };
             assert!(seq_num_to_read.is_boundary_block(epoch_length));
 
             // wait until the block is finalized in DB before trying to
@@ -108,9 +112,13 @@ impl ValSetUpdater<SecpSignature, BlsSignatureCollection<PubKey>> {
                 "read next validator set from triedb"
             );
 
-            next_valset_sender
+            if next_valset_sender
                 .send((validator_set_data, seq_num_to_read, requested_epoch))
-                .expect("channel never closed");
+                .is_err()
+            {
+                error!("valset channel closed, stopping valset read thread");
+                return;
+            }
         });
 
         Self {
